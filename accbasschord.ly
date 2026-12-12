@@ -84,6 +84,23 @@
            (let ((arts (ly:music-property event 'articulations)))
              (if (pair? arts) arts '()))))
 
+% Scripts written on a chord-row note.  A quality mark on the chord itself
+% wins; otherwise the first quality mark on a chord-row note is kept.
+% Every other script stays, in the order it was written.
+#(define (aaan-pass-marks kept note-scripts)
+   (let ((have-quality? (any aaan-quality-mark? kept))
+         (taken? #f))
+     (append kept
+             (filter (lambda (script)
+                       (if (aaan-quality-mark? script)
+                           (if (or have-quality? taken?)
+                               #f
+                               (begin
+                                 (set! taken? #t)
+                                 #t))
+                           #t))
+                     (if (pair? note-scripts) note-scripts '())))))
+
 % Replace an AAAN EventChord (bass note + chord note) with a spelled
 % chord.  The quality may sit on the chord, <e, a>^"m", or on a
 % chord-row note, <e, a^"m">.  A chord with no chord-row note becomes a rest.
@@ -95,12 +112,10 @@
                                    (and (ly:music? event) (is-AAAN-chord? event)))
                                  (event-chord-notes eventchord)))
           (chord-token (aaan-quality-token chord-elements))
-          (note-marks (if (null? note-elements)
-                          '()
-                          (filter aaan-quality-mark?
-                                  (apply append
-                                         (map aaan-event-articulations
-                                              note-elements)))))
+          (note-scripts (if (null? note-elements)
+                            '()
+                            (apply append
+                                   (map aaan-event-articulations note-elements))))
           (new-elements (if (null? note-elements)
                             '()
                             (apply append
@@ -118,9 +133,7 @@
                           (not (and (ly:music? elem)
                                     (music-is-of-type? elem 'note-event))))
                         chord-elements))
-          (marks (if (or (any aaan-quality-mark? kept) (null? note-marks))
-                     kept
-                     (append kept (list (first note-marks))))))
+          (marks (aaan-pass-marks kept note-scripts)))
      (if (null? new-elements)
          (if (ly:duration? duration)
              (make-music 'RestEvent 'duration duration)
