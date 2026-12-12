@@ -118,8 +118,7 @@
 
 % ---------------------------------------------------------------------------
 % Stradella qualities.  Keys are the AAAN text tokens accepted on a chord note.
-% 7sus2 is not a Stradella row.  A quality token of exactly "7sus2" is an error.
-% Parenthetical annotations such as ^"(Re7sus2)" are plain text and are left alone.
+% Any other text script or markup stays on the note and does not select a row.
 % ---------------------------------------------------------------------------
 
 #(define aaan-chord-intvl-table (make-hash-table))
@@ -221,16 +220,6 @@
            (if (pair? articulations) articulations '())))
 
 #(define (aaan-quality-token articulations)
-   ;; 7sus2 is not a Stradella row.  Reject it as a quality token.
-   ;; Parenthetical text such as "(Re7sus2)" is not equal to "7sus2" and is left alone.
-   (for-each
-    (lambda (a)
-      (if (and (ly:music? a)
-               (eq? (ly:music-property a 'name) 'TextScriptEvent)
-               (equal? (ly:music-property a 'direction) 1)
-               (equal? (ly:music-property a 'text) "7sus2"))
-          (error "aaan-quality-token: \"7sus2\" is not a Stradella row. Use M, m, 7, or dim, and put any 7sus2 annotation in parentheses.")))
-    (if (pair? articulations) articulations '()))
    (let ((filtered (filter-for-chord-names articulations)))
      (if (null? filtered)
          "unknown"
