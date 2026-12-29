@@ -25,8 +25,9 @@
 %
 % The optional staccato switch is MIDI-only.  Accordion left-hand playing
 % often defaults to staccato, and ##t applies that to the generated voices.
-% Engraving must not use this switch; see aaan-engrave.ly, which keeps only
-% the articulations written in the source.
+% A tied note is one attack, so ##t leaves the tie and its continuation
+% without an added staccato.  Engraving must not use this switch; see
+% aaan-engrave.ly, which keeps only the articulations written in the source.
 %
 % Shared tables and spelling live in aaan-common.ly.
 
@@ -184,9 +185,116 @@
 #(define (add-staccato m)
    (add-script m 'staccato))
 
+#(define (aaan-music-list music sym)
+   (let ((v (ly:music-property music sym)))
+     (if (pair? v) (filter ly:music? v) '())))
+
+#(define (aaan-named-event? event names)
+   (and (ly:music? event)
+        (memq (ly:music-property event 'name) names)))
+
+% Tie, repeat-tie, and laissez-vibrer marks sit on a note, or on a
+% chord's element list.  A tied note is one attack, so MIDI staccato
+% must not land on it or on the note that continues the tie.
+#(define (aaan-tie-mark? event)
+   (aaan-named-event? event '(TieEvent RepeatTieEvent LaissezVibrerTieEvent)))
+
+#(define (aaan-event-marks music)
+   (append (aaan-music-list music 'articulations)
+           (aaan-music-list music 'elements)))
+
+#(define (aaan-has-tie-mark? music)
+   (any aaan-tie-mark? (aaan-event-marks music)))
+
+#(define (aaan-starts-tie? music)
+   (any (lambda (event) (aaan-named-event? event '(TieEvent)))
+        (aaan-event-marks music)))
+
+#(define (aaan-note-or-chord? music)
+   (and (ly:music? music)
+        (memq (ly:music-property music 'name) '(NoteEvent EventChord))))
+
+#(define (aaan-rest-or-skip? music)
+   (and (ly:music? music)
+        (memq (ly:music-property music 'name)
+              '(RestEvent SkipEvent MultiMeasureRestEvent))))
+
+#(define (aaan-ends-tied-from music tied)
+   (cond
+    ((not (ly:music? music)) tied)
+    ((aaan-note-or-chord? music) (aaan-starts-tie? music))
+    ((aaan-rest-or-skip? music) #f)
+    ((music-is-of-type? music 'simultaneous-music) #f)
+    ((eq? (ly:music-property music 'name) 'VoltaRepeatedMusic)
+     (let* ((body-tied (aaan-ends-tied-from (ly:music-property music 'element) tied))
+            (alts (aaan-music-list music 'elements)))
+       (if (null? alts)
+           body-tied
+           (any (lambda (alt) (aaan-ends-tied-from alt body-tied)) alts))))
+    (else
+     (let ((el (ly:music-property music 'element))
+           (els (aaan-music-list music 'elements)))
+       (cond
+        ((pair? els)
+         (let loop ((items els)
+                    (state (if (ly:music? el) (aaan-ends-tied-from el tied) tied)))
+           (if (null? items)
+               state
+               (loop (cdr items) (aaan-ends-tied-from (car items) state)))))
+        ((ly:music? el) (aaan-ends-tied-from el tied))
+        (else tied))))))
+
+% Walk in time order so a tie continuation can be recognized.  Notes
+% and chords are marked here; their children are not walked again.
+#(define (aaan-staccato-walk music tied)
+   (cond
+    ((not (ly:music? music)) music)
+    ((aaan-note-or-chord? music)
+     (if (or tied (aaan-has-tie-mark? music))
+         music
+         (add-staccato music)))
+    ((music-is-of-type? music 'simultaneous-music)
+     (set! (ly:music-property music 'elements)
+           (map (lambda (child) (aaan-staccato-walk child #f))
+                (aaan-music-list music 'elements)))
+     music)
+    ((eq? (ly:music-property music 'name) 'VoltaRepeatedMusic)
+     (let ((body (ly:music-property music 'element)))
+       (if (ly:music? body)
+           (set! (ly:music-property music 'element)
+                 (aaan-staccato-walk body tied)))
+       (let ((body-tied (aaan-ends-tied-from
+                         (ly:music-property music 'element) tied)))
+         (set! (ly:music-property music 'elements)
+               (map (lambda (alt) (aaan-staccato-walk alt body-tied))
+                    (aaan-music-list music 'elements)))))
+     music)
+    (else
+     (let ((el (ly:music-property music 'element)))
+       (if (ly:music? el)
+           (set! (ly:music-property music 'element)
+                 (aaan-staccato-walk el tied)))
+       (let ((els (ly:music-property music 'elements)))
+         (if (pair? els)
+             (let loop ((items els)
+                        (state (if (ly:music? el)
+                                   (aaan-ends-tied-from
+                                    (ly:music-property music 'element) tied)
+                                   tied))
+                        (acc '()))
+               (if (null? items)
+                   (set! (ly:music-property music 'elements) (reverse acc))
+                   (let ((child (if (ly:music? (car items))
+                                    (aaan-staccato-walk (car items) state)
+                                    (car items))))
+                     (loop (cdr items)
+                           (aaan-ends-tied-from child state)
+                           (cons child acc))))))))
+     music)))
+
 #(define (maybe-staccato notes)
    (if make-staccato
-       (map-some-music add-staccato notes)
+       (aaan-staccato-walk notes #f)
        notes))
 
 % music-selective-map walks children only when this is true.  Notes,
